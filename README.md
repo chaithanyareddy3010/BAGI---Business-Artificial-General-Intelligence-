@@ -10,7 +10,7 @@ running on a schedule, and new leads appear live.
 
 BAGI is the lead engine from THURSDAY (H Lead / social scout), rebuilt as a multi-user web product.
 
-**Live:** see [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md) for the production URLs.
+**Live:** https://bagi-two.vercel.app (backend: Convex, see [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md))
 
 ---
 

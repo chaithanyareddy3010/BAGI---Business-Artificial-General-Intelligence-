@@ -40,8 +40,10 @@ dashboard → Settings → Deploy key) to Vercel. Each Vercel build then pushes 
 
 | part | URL |
 |---|---|
-| Web app (Vercel) | _filled in after the first deploy_ |
-| Convex backend | _filled in after the first deploy_ |
+| Web app (Vercel) | https://bagi-two.vercel.app |
+| Convex backend (prod) | https://effervescent-anteater-363.convex.cloud |
+| Convex dashboard | https://dashboard.convex.dev/t/lchaithanyareddy2006/bagi |
+| Vercel project | https://vercel.com/lchaithanyareddy2006-4367s-projects/bagi |
 
 ## Checks after a deploy
 
