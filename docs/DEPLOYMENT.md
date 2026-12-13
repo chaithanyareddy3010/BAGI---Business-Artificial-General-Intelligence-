@@ -22,14 +22,6 @@ npx convex env set --prod X_BEARER_TOKEN ...
 
 The cron (`convex/crons.ts`) starts automatically with the deployment.
 
-Accounts use Convex Auth, which signs its own tokens: there is no auth secret to set. After the first deploy, sign up
-in the app and grant yourself full access:
-
-```bash
-npx convex run --prod access:grant '{"username":"you@example.com"}'
-npx convex run --prod access:list
-```
-
 ## 2. Vercel (frontend)
 
 ```bash
@@ -55,8 +47,6 @@ dashboard → Settings → Deploy key) to Vercel. Each Vercel build then pushes 
 
 ## Checks after a deploy
 
-1. Open the web app, create an account, type "I am a full-stack developer", keep the default platforms and press
-   **Start my free hunt**.
+1. Open the web app, type "I am a full-stack developer", keep the default platforms, press **Start hunting**.
 2. The phase line should move through Understanding → Searching → Scoring → Saving within about a minute.
 3. Open **How BAGI searched**: each source shows posts read and kept, or why it failed (for example "needs key").
-4. Press **New hunt**: a free account now sees "Your free hunt is used." with the access email.

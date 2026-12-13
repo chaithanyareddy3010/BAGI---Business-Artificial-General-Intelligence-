@@ -42,6 +42,3 @@ next-env.d.ts
 
 .vercel
 !.env.example
-
-# Hallmark design-skill working files
-.hallmark/

@@ -2,20 +2,11 @@
 
 ## Data model (Convex)
 
-**users**: one per account. Convex Auth keeps the sign-in name (an email address) and the Argon2id password hash in
-its own components (`auth`, `authPassword`, `authUsername`); this table only holds the plan.
-
-| field | meaning |
-|---|---|
-| `approved` | `true` once the admin grants full access (`npx convex run access:grant`) |
-| `approvedAt` | when access was granted |
-| `freeRunsUsed` | hunts started on the free plan (the free plan allows 1) |
-
 **hunts**: one per "I am a …" prompt.
 
 | field | meaning |
 |---|---|
-| `ownerKey` | `u:<userId>`, set on the server from the session (older anonymous workspaces kept a random browser key) |
+| `ownerKey` | the browser's private workspace key (24–80 chars, `[A-Za-z0-9_-]`) |
 | `prompt`, `title` | what the user typed |
 | `profile` | niche profile: `role, services, keywords, negative, queries, hashtags, subreddits, source (ai/rules)`; built on the first run, reused after |
 | `platforms` | `reddit, hackernews, bluesky, freelancer, mastodon, remoteok, x, web` |
@@ -69,40 +60,16 @@ seller / other-field phrases (−30 each). No niche keyword caps the score at 10
 AI score (with a key): Claude reads each post against the niche profile and returns
 `{score 0–100, intent buyer|seller|other, reason, budget}`; sellers are capped at 10.
 
-## Access model
-
-| plan | what it allows |
-|---|---|
-| free (every new account) | 1 hunt, run once; auto-refresh is off and "Run now" is closed |
-| full (granted by hand) | up to 25 hunts, re-runs once a minute, auto-refresh hourly to daily |
-
-The checks live on the server: `hunts.create` refuses a free account whose hunt is used, `hunts.runNow` refuses free
-accounts, `create` and `updateSettings` force `autoRefreshHours = 0` on the free plan, and the cron
-(`hunts.dispatchDue`) only re-runs hunts whose owner has full access. Access is granted with internal functions in
-`convex/access.ts`, which the browser cannot call:
-
-```bash
-npx convex run access:list
-npx convex run access:grant '{"username":"someone@example.com"}'
-npx convex run access:revoke '{"username":"someone@example.com"}'
-npx convex run access:resetFree '{"username":"someone@example.com"}'
-```
-
-(Add `--prod` to run them against production.) People ask for access by email, at the address in
-`ACCESS_CONTACT` (`convex/users.ts`) and `ACCESS_EMAIL` (`src/lib/meta.ts`).
-
 ## Security
 
-- Every public query and mutation reads the caller from the Convex Auth session (`getAuthUserId`) and checks the hunt or
-  lead belongs to them; the browser never sends an owner id.
-- Passwords are hashed with Argon2id and sign-in attempts are rate limited by the Convex Auth password component.
+- Every public query and mutation checks `ownerKey` against the hunt or lead it touches.
 - Keys (Anthropic, Composio, Reddit, X) live only in Convex environment variables; the browser never sees them.
-- Limits: 25 hunts per account, at most 200 posts per run, manual re-run at most once a minute.
+- Limits: 25 hunts per workspace, at most 200 posts per run, manual re-run at most once a minute.
 - BAGI only reads public data and never posts or logs in anywhere.
 
 ## Next steps for paid plans
 
-- Verified email sign-up (Convex Auth email + password with Resend) or Google / GitHub OAuth, so a free hunt costs a real inbox.
-- Self-serve paid plans (Stripe) that set `approved` instead of the manual grant.
+- Accounts (Convex Auth or Clerk) instead of anonymous keys, with a migration that adopts existing workspace keys.
+- Per-plan quotas (hunts, runs per day, AI calls) enforced in `hunts.create` / `engine.runHunt`.
 - Email / WhatsApp digest of hot leads (Convex action + Resend).
 - AI reply drafts per lead (the THURSDAY cold-outreach playbook: permission-first, no price, no link).

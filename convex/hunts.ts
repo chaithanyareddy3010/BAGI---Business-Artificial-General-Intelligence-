@@ -4,17 +4,21 @@ import { internal } from "./_generated/api";
 import { platform, nicheProfile } from "./schema";
 import type { Doc, Id } from "./_generated/dataModel";
 import type { QueryCtx, MutationCtx } from "./_generated/server";
-import { ACCESS_MESSAGE, freeLeft, hasAccess, optionalUser, requireUser } from "./users";
 
-// Every hunt belongs to a signed-in account. The owner is derived on the server from the session, never sent by the browser.
+// Workspaces are anonymous: the browser keeps a random 32+ char key. Anyone holding it sees that workspace.
+const ownerKey = v.string();
 const MAX_HUNTS = 25;
 const MIN_MANUAL_GAP_MS = 60_000;
 
-async function own(ctx: QueryCtx | MutationCtx, id: Id<"hunts">) {
-  const me = await requireUser(ctx);
+function checkKey(k: string) {
+  if (!/^[A-Za-z0-9_-]{24,80}$/.test(k)) throw new ConvexError("Invalid workspace key");
+}
+
+async function own(ctx: QueryCtx | MutationCtx, id: Id<"hunts">, key: string): Promise<Doc<"hunts">> {
+  checkKey(key);
   const h = await ctx.db.get(id);
-  if (!h || h.ownerKey !== me.owner) throw new ConvexError("Hunt not found");
-  return { hunt: h, ...me };
+  if (!h || h.ownerKey !== key) throw new ConvexError("Hunt not found");
+  return h;
 }
 
 const settings = {
@@ -37,20 +41,19 @@ function clampSettings(s: { platforms: Doc<"hunts">["platforms"]; windowHours: n
 }
 
 export const list = query({
-  args: {},
-  handler: async (ctx) => {
-    const me = await optionalUser(ctx);
-    if (!me) return [];
-    const hs = await ctx.db.query("hunts").withIndex("by_owner", (q) => q.eq("ownerKey", me.owner)).collect();
+  args: { ownerKey },
+  handler: async (ctx, { ownerKey }) => {
+    checkKey(ownerKey);
+    const hs = await ctx.db.query("hunts").withIndex("by_owner", (q) => q.eq("ownerKey", ownerKey)).collect();
     return hs.sort((a, b) => b._creationTime - a._creationTime);
   },
 });
 
 export const get = query({
-  args: { id: v.id("hunts") },
-  handler: async (ctx, { id }) => {
+  args: { ownerKey, id: v.id("hunts") },
+  handler: async (ctx, { ownerKey, id }) => {
     try {
-      return (await own(ctx, id)).hunt;
+      return await own(ctx, id, ownerKey);
     } catch {
       return null;
     }
@@ -58,23 +61,17 @@ export const get = query({
 });
 
 export const create = mutation({
-  args: { prompt: v.string(), ...settings },
+  args: { ownerKey, prompt: v.string(), ...settings },
   handler: async (ctx, a) => {
-    const { user, owner } = await requireUser(ctx);
-    if (freeLeft(user) <= 0) throw new ConvexError(ACCESS_MESSAGE);
+    checkKey(a.ownerKey);
     const prompt = a.prompt.trim().replace(/\s+/g, " ");
     if (prompt.length < 3) throw new ConvexError("Tell BAGI what you do, e.g. “I am an architecture firm in Pune”");
     if (prompt.length > 600) throw new ConvexError("Keep the description under 600 characters");
-    const existing = await ctx.db.query("hunts").withIndex("by_owner", (q) => q.eq("ownerKey", owner)).collect();
-    if (existing.length >= MAX_HUNTS) throw new ConvexError(`Up to ${MAX_HUNTS} hunts per account: delete one first`);
+    const existing = await ctx.db.query("hunts").withIndex("by_owner", (q) => q.eq("ownerKey", a.ownerKey)).collect();
+    if (existing.length >= MAX_HUNTS) throw new ConvexError(`Up to ${MAX_HUNTS} hunts per workspace: delete one first`);
     const s = clampSettings(a);
-    // The free hunt runs once; scheduled re-runs are part of full access.
-    if (!hasAccess(user)) {
-      s.autoRefreshHours = 0;
-      await ctx.db.patch(user._id, { freeRunsUsed: (user.freeRunsUsed ?? 0) + 1 });
-    }
     const id = await ctx.db.insert("hunts", {
-      ownerKey: owner,
+      ownerKey: a.ownerKey,
       prompt,
       title: prompt.replace(/^(i am|i'm|we are|we're)\s+(an?\s+)?/i, "").slice(0, 60),
       ...s,
@@ -89,11 +86,10 @@ export const create = mutation({
 });
 
 export const updateSettings = mutation({
-  args: { id: v.id("hunts"), ...settings },
+  args: { ownerKey, id: v.id("hunts"), ...settings },
   handler: async (ctx, a) => {
-    const { hunt: h, user } = await own(ctx, a.id);
+    const h = await own(ctx, a.id, a.ownerKey);
     const s = clampSettings(a);
-    if (!hasAccess(user)) s.autoRefreshHours = 0;
     await ctx.db.patch(h._id, {
       ...s,
       nextRunAt: s.autoRefreshHours ? (h.lastRunAt ?? Date.now()) + s.autoRefreshHours * 3600_000 : undefined,
@@ -102,10 +98,9 @@ export const updateSettings = mutation({
 });
 
 export const runNow = mutation({
-  args: { id: v.id("hunts") },
-  handler: async (ctx, { id }) => {
-    const { hunt: h, user } = await own(ctx, id);
-    if (!hasAccess(user)) throw new ConvexError(ACCESS_MESSAGE);
+  args: { ownerKey, id: v.id("hunts") },
+  handler: async (ctx, { ownerKey, id }) => {
+    const h = await own(ctx, id, ownerKey);
     if (h.status === "running" || h.status === "queued") return;
     if (h.lastRunAt && Date.now() - h.lastRunAt < MIN_MANUAL_GAP_MS) throw new ConvexError("Just ran: try again in a minute");
     await ctx.db.patch(id, { status: "queued", phase: "Queued", lastError: undefined });
@@ -114,9 +109,9 @@ export const runNow = mutation({
 });
 
 export const remove = mutation({
-  args: { id: v.id("hunts") },
-  handler: async (ctx, { id }) => {
-    await own(ctx, id);
+  args: { ownerKey, id: v.id("hunts") },
+  handler: async (ctx, { ownerKey, id }) => {
+    await own(ctx, id, ownerKey);
     // delete leads in pages; a follow-up job finishes very large hunts
     const leads = await ctx.db.query("leads").withIndex("by_hunt_posted", (q) => q.eq("huntId", id)).take(4000);
     for (const l of leads) await ctx.db.delete(l._id);
@@ -126,9 +121,9 @@ export const remove = mutation({
 });
 
 export const markSeen = mutation({
-  args: { id: v.id("hunts") },
-  handler: async (ctx, { id }) => {
-    const { hunt: h } = await own(ctx, id);
+  args: { ownerKey, id: v.id("hunts") },
+  handler: async (ctx, { ownerKey, id }) => {
+    const h = await own(ctx, id, ownerKey);
     if (h.newCount) await ctx.db.patch(id, { newCount: 0 });
   },
 });
@@ -239,13 +234,6 @@ export const dispatchDue = internalMutation({
     const due = await ctx.db.query("hunts").withIndex("by_next_run", (q) => q.gt("nextRunAt", 0).lte("nextRunAt", Date.now())).take(50);
     for (const h of due) {
       if (h.status === "running" || h.status === "queued" || !h.autoRefreshHours) continue;
-      // Only accounts with full access keep hunting on a schedule (this also retires old anonymous workspaces).
-      const userId = h.ownerKey.startsWith("u:") ? ctx.db.normalizeId("users", h.ownerKey.slice(2)) : null;
-      const user = userId && (await ctx.db.get(userId));
-      if (!user || !hasAccess(user)) {
-        await ctx.db.patch(h._id, { nextRunAt: undefined });
-        continue;
-      }
       await ctx.db.patch(h._id, { status: "queued", phase: "Queued (auto)", nextRunAt: undefined });
       await ctx.scheduler.runAfter(0, internal.engine.runHunt, { huntId: h._id });
     }
