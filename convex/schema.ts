@@ -39,8 +39,15 @@ const sourceReport = v.object({
 });
 
 export default defineSchema({
+  // One row per account (Convex Auth keeps the sign-in name and password hash in its own components).
+  users: defineTable({
+    approved: v.optional(v.boolean()), // full access, granted by the admin (see convex/access.ts)
+    approvedAt: v.optional(v.number()),
+    freeRunsUsed: v.optional(v.number()), // hunts started on the free plan
+  }),
+
   hunts: defineTable({
-    ownerKey: v.string(),
+    ownerKey: v.string(), // "u:<userId>" for accounts; older anonymous workspaces kept a random browser key
     prompt: v.string(),
     title: v.string(),
     profile: v.optional(nicheProfile),

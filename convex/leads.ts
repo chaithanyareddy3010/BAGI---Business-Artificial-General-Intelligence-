@@ -1,10 +1,10 @@
 import { v, ConvexError } from "convex/values";
 import { mutation, query } from "./_generated/server";
 import { leadStatus, platform } from "./schema";
+import { optionalUser, requireUser } from "./users";
 
 export const list = query({
   args: {
-    ownerKey: v.string(),
     huntId: v.id("hunts"),
     sort: v.union(v.literal("score"), v.literal("recent")),
     platforms: v.optional(v.array(platform)),
@@ -14,8 +14,9 @@ export const list = query({
     limit: v.optional(v.number()),
   },
   handler: async (ctx, a) => {
+    const me = await optionalUser(ctx);
     const h = await ctx.db.get(a.huntId);
-    if (!h || h.ownerKey !== a.ownerKey) return [];
+    if (!me || !h || h.ownerKey !== me.owner) return [];
     const base =
       a.sort === "score"
         ? ctx.db.query("leads").withIndex("by_hunt_score", (q) => q.eq("huntId", a.huntId)).order("desc")
@@ -36,10 +37,11 @@ export const list = query({
 });
 
 export const stats = query({
-  args: { ownerKey: v.string(), huntId: v.id("hunts") },
-  handler: async (ctx, { ownerKey, huntId }) => {
+  args: { huntId: v.id("hunts") },
+  handler: async (ctx, { huntId }) => {
+    const me = await optionalUser(ctx);
     const h = await ctx.db.get(huntId);
-    if (!h || h.ownerKey !== ownerKey) return null;
+    if (!me || !h || h.ownerKey !== me.owner) return null;
     const rows = await ctx.db.query("leads").withIndex("by_hunt_posted", (q) => q.eq("huntId", huntId)).take(4000);
     const byPlatform: Record<string, number> = {};
     const byStatus: Record<string, number> = {};
@@ -54,10 +56,11 @@ export const stats = query({
 });
 
 export const setStatus = mutation({
-  args: { ownerKey: v.string(), id: v.id("leads"), status: leadStatus },
-  handler: async (ctx, { ownerKey, id, status }) => {
+  args: { id: v.id("leads"), status: leadStatus },
+  handler: async (ctx, { id, status }) => {
+    const { owner } = await requireUser(ctx);
     const l = await ctx.db.get(id);
-    if (!l || l.ownerKey !== ownerKey) throw new ConvexError("Lead not found");
+    if (!l || l.ownerKey !== owner) throw new ConvexError("Lead not found");
     await ctx.db.patch(id, { status });
   },
 });

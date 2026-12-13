@@ -6,7 +6,8 @@ import { ConvexError } from "convex/values";
 import { useEffect, useState } from "react";
 import { api } from "../../convex/_generated/api";
 import type { Id } from "../../convex/_generated/dataModel";
-import { PLATFORM_LABEL, REFRESH, timeAgo, windowLabel, type LeadStatus, type Platform } from "@/lib/meta";
+import { PLATFORM_LABEL, REFRESH, accessMailto, timeAgo, windowLabel, type LeadStatus, type Platform } from "@/lib/meta";
+import type { Me } from "./AccessNote";
 import { HuntSettings, type Settings } from "./HuntSettings";
 import { LeadCard } from "./LeadCard";
 
@@ -19,19 +20,19 @@ const TABS: { id: string; label: string; statuses?: LeadStatus[] }[] = [
   { id: "dismissed", label: "Dismissed", statuses: ["dismissed"] },
 ];
 
-function Stat({ label, value, sub }: { label: string; value: React.ReactNode; sub?: string }) {
+function Stat({ label, value, sub, text = false }: { label: string; value: React.ReactNode; sub?: string; text?: boolean }) {
   return (
-    <div className="panel px-4 py-3">
-      <div className="text-[11px] uppercase tracking-[0.16em] text-mute">{label}</div>
-      <div className="mt-1 font-mono text-2xl font-semibold text-chrome">{value}</div>
-      {sub && <div className="truncate text-xs text-mute">{sub}</div>}
+    <div className="px-4 py-3">
+      <div className="text-sm text-muted">{label}</div>
+      <div className={clsx("mt-1 text-2xl text-ink", !text && "measured")}>{value}</div>
+      {sub && <div className="truncate text-xs text-muted">{sub}</div>}
     </div>
   );
 }
 
-export function HuntView({ ownerKey, huntId, onDeleted }: { ownerKey: string; huntId: Id<"hunts">; onDeleted: () => void }) {
-  const hunt = useQuery(api.hunts.get, { ownerKey, id: huntId });
-  const stats = useQuery(api.leads.stats, { ownerKey, huntId });
+export function HuntView({ huntId, me, onDeleted }: { huntId: Id<"hunts">; me: Me | null; onDeleted: () => void }) {
+  const hunt = useQuery(api.hunts.get, { id: huntId });
+  const stats = useQuery(api.leads.stats, { huntId });
   const runNow = useMutation(api.hunts.runNow);
   const remove = useMutation(api.hunts.remove);
   const update = useMutation(api.hunts.updateSettings);
@@ -42,176 +43,218 @@ export function HuntView({ ownerKey, huntId, onDeleted }: { ownerKey: string; hu
   const [plats, setPlats] = useState<Platform[]>([]);
   const [search, setSearch] = useState("");
   const [showSettings, setShowSettings] = useState(false);
+  const [confirmDelete, setConfirmDelete] = useState(false);
   const [draft, setDraft] = useState<Settings | null>(null);
   const [msg, setMsg] = useState<string | null>(null);
 
   const leads = useQuery(api.leads.list, {
-    ownerKey, huntId, sort,
+    huntId,
+    sort,
     platforms: plats.length ? plats : undefined,
     statuses: TABS.find((t) => t.id === tab)?.statuses,
     search: search || undefined,
   });
 
   useEffect(() => {
-    if (hunt?.newCount) markSeen({ ownerKey, id: huntId });
-  }, [hunt?.newCount, huntId, ownerKey, markSeen]);
+    if (hunt?.newCount) markSeen({ id: huntId });
+  }, [hunt?.newCount, huntId, markSeen]);
 
-  if (hunt === undefined) return <div className="p-10"><div className="shimmer h-24 rounded-2xl" /></div>;
-  if (hunt === null) return <div className="p-10 text-silver">This hunt no longer exists.</div>;
+  if (hunt === undefined)
+    return (
+      <div className="mx-auto max-w-5xl p-6 sm:p-10" aria-busy="true">
+        <div className="skeleton h-24" />
+      </div>
+    );
+  if (hunt === null) return <div className="mx-auto max-w-5xl p-6 text-ink-2 sm:p-10">This hunt no longer exists.</div>;
 
+  const free = me?.plan === "free";
   const busy = hunt.status === "running" || hunt.status === "queued";
   const act = async (f: () => Promise<unknown>) => {
     setMsg(null);
-    try { await f(); } catch (e) { setMsg(e instanceof ConvexError ? String(e.data) : "Something went wrong"); }
+    try {
+      await f();
+    } catch (e) {
+      setMsg(e instanceof ConvexError ? String(e.data) : "Something went wrong");
+    }
   };
   const top = stats ? Object.entries(stats.byPlatform).sort((a, b) => b[1] - a[1])[0] : undefined;
+  const refresh = REFRESH.find((r) => r.h === hunt.autoRefreshHours);
 
   return (
-    <div className="fade-in mx-auto w-full max-w-5xl px-4 py-6 sm:px-8 sm:py-10">
-      {/* header */}
+    <div className="mx-auto w-full max-w-5xl px-4 py-6 sm:px-8 sm:py-10">
       <div className="flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">
         <div className="min-w-0">
-          <div className="mb-2 flex items-center gap-2 text-xs text-mute">
+          <div className="mb-2 flex flex-wrap gap-x-4 gap-y-1 text-sm text-muted">
             {busy ? (
-              <span className="flex items-center gap-2 text-chrome"><span className="pulse-dot h-2 w-2 rounded-full bg-chrome" />{hunt.phase || "Working"}…</span>
+              <span className="working text-cool" role="status">{hunt.phase || "Working"}</span>
             ) : hunt.status === "error" ? (
-              <span className="text-red-300">Last run failed</span>
+              <span className="text-bad">Last run failed</span>
             ) : (
-              <span>{hunt.lastRunAt ? `Last run ${timeAgo(hunt.lastRunAt)}` : "Not run yet"}</span>
+              <span>{hunt.lastRunAt ? <>Last run <span className="measured text-cool">{timeAgo(hunt.lastRunAt)}</span></> : "Not run yet"}</span>
             )}
-            <span>·</span>
             <span>{windowLabel(hunt.windowHours)} window</span>
-            <span>·</span>
-            <span>{REFRESH.find((r) => r.h === hunt.autoRefreshHours)?.label === "Off" ? "manual" : `auto ${REFRESH.find((r) => r.h === hunt.autoRefreshHours)?.label.toLowerCase()}`}</span>
+            <span>{!refresh || refresh.h === 0 ? "Manual runs" : `Auto-refresh ${refresh.label.toLowerCase()}`}</span>
           </div>
-          <h1 className="chrome-text text-2xl font-semibold tracking-tight sm:text-3xl">{hunt.profile?.role || hunt.title}</h1>
-          <p className="mt-1 text-sm text-silver/70">“{hunt.prompt}”</p>
+          <h1 className="text-[clamp(1.6rem,3vw,2.2rem)]">{hunt.profile?.role || hunt.title}</h1>
+          <p className="mt-1 text-sm text-ink-2">“{hunt.prompt}”</p>
         </div>
         <div className="flex shrink-0 gap-2">
-          <button disabled={busy} onClick={() => act(() => runNow({ ownerKey, id: huntId }))} className="silver-btn rounded-xl px-4 py-2 text-sm font-semibold">
-            {busy ? "Hunting…" : "Run now"}
-          </button>
+          {free ? (
+            <a className="btn" href={accessMailto(me?.username)} title="Re-runs come with full access">Ask to run again</a>
+          ) : (
+            <button disabled={busy} onClick={() => act(() => runNow({ id: huntId }))} className="btn btn--primary">
+              {busy ? "Hunting" : "Run now"}
+            </button>
+          )}
           <button
-            onClick={() => { setDraft({ platforms: hunt.platforms, windowHours: hunt.windowHours, maxPosts: hunt.maxPosts, minScore: hunt.minScore, autoRefreshHours: hunt.autoRefreshHours }); setShowSettings(!showSettings); }}
-            className="ghost-btn rounded-xl px-4 py-2 text-sm"
+            aria-expanded={showSettings}
+            onClick={() => {
+              setDraft({ platforms: hunt.platforms, windowHours: hunt.windowHours, maxPosts: hunt.maxPosts, minScore: hunt.minScore, autoRefreshHours: hunt.autoRefreshHours });
+              setShowSettings(!showSettings);
+              setConfirmDelete(false);
+            }}
+            className="btn"
           >
             Settings
           </button>
         </div>
       </div>
-      {busy && <div className="shimmer mt-4 h-px w-full" />}
-      {msg && <p className="mt-3 text-sm text-red-300">{msg}</p>}
-      {hunt.lastError && !busy && <p className="mt-3 text-sm text-red-300">{hunt.lastError}</p>}
+      {msg && <p role="alert" className="mt-3 text-sm text-bad">{msg}</p>}
+      {hunt.lastError && !busy && <p role="alert" className="mt-3 text-sm text-bad">{hunt.lastError}</p>}
 
       {showSettings && draft && (
-        <div className="panel glow mt-5 p-5">
-          <HuntSettings value={draft} onChange={setDraft} />
+        <section className="panel mt-5 p-5" aria-label="Hunt settings">
+          <HuntSettings value={draft} onChange={setDraft} lockRefresh={free} />
+          {free && <p className="mt-4 text-sm text-muted">Saved settings apply to the next run, which needs full access.</p>}
           <div className="mt-5 flex flex-wrap justify-between gap-2">
-            <button
-              onClick={() => { if (confirm("Delete this hunt and all its leads?")) act(async () => { await remove({ ownerKey, id: huntId }); onDeleted(); }); }}
-              className="ghost-btn rounded-xl px-4 py-2 text-sm text-red-300"
-            >
-              Delete hunt
-            </button>
+            {confirmDelete ? (
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="text-sm text-ink-2">Delete this hunt and all its leads?</span>
+                <button onClick={() => act(async () => { await remove({ id: huntId }); onDeleted(); })} className="btn btn--danger">Delete</button>
+                <button onClick={() => setConfirmDelete(false)} className="btn btn--quiet">Keep it</button>
+              </div>
+            ) : (
+              <button onClick={() => setConfirmDelete(true)} className="btn btn--quiet btn--danger">Delete hunt</button>
+            )}
             <div className="flex gap-2">
-              <button onClick={() => setShowSettings(false)} className="ghost-btn rounded-xl px-4 py-2 text-sm">Cancel</button>
+              <button onClick={() => setShowSettings(false)} className="btn btn--quiet">Cancel</button>
               <button
                 disabled={!draft.platforms.length}
-                onClick={() => act(async () => { await update({ ownerKey, id: huntId, ...draft }); setShowSettings(false); })}
-                className="silver-btn rounded-xl px-4 py-2 text-sm font-semibold"
+                onClick={() => act(async () => { await update({ id: huntId, ...draft }); setShowSettings(false); })}
+                className="btn btn--primary"
               >
                 Save settings
               </button>
             </div>
           </div>
-        </div>
+        </section>
       )}
 
-      {/* stats */}
-      <div className="mt-6 grid grid-cols-2 gap-3 sm:grid-cols-4">
-        <Stat label="Leads" value={stats?.total ?? "—"} sub="kept after scoring" />
-        <Stat label="Hot (75+)" value={stats?.hot ?? "—"} sub="ready-to-buy posts" />
+      <div className="panels mt-6 grid-cols-2 sm:grid-cols-4">
+        <Stat label="Leads" value={stats?.total ?? "0"} sub="kept after scoring" />
+        <Stat label="Hot, 75 and up" value={stats?.hot ?? "0"} sub="ready to buy" />
         <Stat label="Contacted" value={(stats?.byStatus.contacted ?? 0) + (stats?.byStatus.won ?? 0)} sub={`${stats?.byStatus.won ?? 0} won`} />
-        <Stat label="Top source" value={top ? PLATFORM_LABEL[top[0] as Platform] : "—"} sub={top ? `${top[1]} leads` : "waiting for first run"} />
+        <Stat text label="Top source" value={top ? PLATFORM_LABEL[top[0] as Platform] : "None yet"} sub={top ? `${top[1]} leads` : "waiting for the first run"} />
       </div>
 
-      {/* what BAGI understood + source report */}
       {(hunt.profile || hunt.lastReport) && (
         <details className="panel mt-3 p-4 text-sm">
-          <summary className="cursor-pointer select-none text-silver">
-            How BAGI searched {hunt.profile?.source === "ai" ? "(AI profile)" : hunt.profile ? "(rule profile: add an Anthropic key for AI)" : ""}
+          <summary className="cursor-pointer select-none text-ink-2">
+            How BAGI searched{hunt.profile?.source === "ai" ? ", with an AI profile" : hunt.profile ? ", with the rule profile (add an Anthropic key for AI)" : ""}
           </summary>
           {hunt.profile && (
             <div className="mt-4 grid gap-3">
-              {([["Services", hunt.profile.services], ["Buyer keywords", hunt.profile.keywords], ["Search phrases", hunt.profile.queries], ["Subreddits", hunt.profile.subreddits.map((s) => `r/${s}`)], ["Hashtags", hunt.profile.hashtags.map((s) => `#${s}`)]] as const).map(([k, xs]) => (
+              {(
+                [
+                  ["Services", hunt.profile.services],
+                  ["Buyer keywords", hunt.profile.keywords],
+                  ["Search phrases", hunt.profile.queries],
+                  ["Subreddits", hunt.profile.subreddits.map((s) => `r/${s}`)],
+                  ["Hashtags", hunt.profile.hashtags.map((s) => `#${s}`)],
+                ] as const
+              ).map(([k, xs]) => (
                 <div key={k}>
-                  <div className="mb-1 text-[11px] uppercase tracking-[0.16em] text-mute">{k}</div>
-                  <div className="flex flex-wrap gap-1.5">{xs.map((x) => <span key={x} className="chip rounded-md px-2 py-0.5 text-xs">{x}</span>)}</div>
+                  <div className="mb-1 text-sm text-muted">{k}</div>
+                  <div className="flex flex-wrap gap-1.5">
+                    {xs.map((x) => (
+                      <span key={x} className="chip chip--static min-h-0 py-0.5 text-xs">{x}</span>
+                    ))}
+                  </div>
                 </div>
               ))}
             </div>
           )}
           {hunt.lastReport && (
             <div className="mt-4">
-              <div className="mb-1 text-[11px] uppercase tracking-[0.16em] text-mute">Last run, per source</div>
-              <div className="grid gap-1 font-mono text-xs">
-                {hunt.lastReport.map((r) => (
-                  <div key={r.platform} className="flex flex-wrap gap-x-3">
-                    <span className="w-28 text-silver">{r.platform}</span>
-                    <span className="text-mute">{r.fetched} read · {r.kept} kept</span>
-                    {r.error && <span className="text-amber-200/80">{r.error}</span>}
-                  </div>
-                ))}
-              </div>
+              <div className="mb-1 text-sm text-muted">Last run, per source</div>
+              <table className="measured w-full text-left text-xs">
+                <thead className="text-muted">
+                  <tr>
+                    <th className="py-1 pr-3 font-normal">Source</th>
+                    <th className="py-1 pr-3 font-normal">Read</th>
+                    <th className="py-1 pr-3 font-normal">Kept</th>
+                    <th className="py-1 font-normal">Note</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {hunt.lastReport.map((r) => (
+                    <tr key={r.platform} className="border-t border-rule">
+                      <td className="py-1 pr-3 text-ink-2">{r.platform}</td>
+                      <td className="py-1 pr-3 text-cool">{r.fetched}</td>
+                      <td className="py-1 pr-3 text-cool">{r.kept}</td>
+                      <td className="py-1 text-bad">{r.error ?? ""}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
             </div>
           )}
         </details>
       )}
 
-      {/* filters */}
-      <div className="sticky top-0 z-10 -mx-2 mt-6 bg-ink/80 px-2 py-3 backdrop-blur">
+      <div className="sticky top-0 z-10 -mx-2 mt-6 border-b border-rule bg-paper/95 px-2 py-3">
         <div className="flex flex-wrap items-center gap-2">
-          <div className="flex gap-1 overflow-x-auto">
+          <div className="flex gap-1 overflow-x-auto" role="group" aria-label="Status">
             {TABS.map((t) => (
-              <button key={t.id} onClick={() => setTab(t.id)} className={clsx("rounded-lg px-3 py-1.5 text-sm whitespace-nowrap", tab === t.id ? "chip-on" : "chip")}>
+              <button key={t.id} aria-pressed={tab === t.id} onClick={() => setTab(t.id)} className="chip whitespace-nowrap">
                 {t.label}
-                {t.statuses && stats?.byStatus[t.statuses[0]] ? <span className="ml-1.5 font-mono text-xs text-mute">{stats.byStatus[t.statuses[0]]}</span> : null}
+                {t.statuses && stats?.byStatus[t.statuses[0]] ? <span className="measured text-xs text-muted">{stats.byStatus[t.statuses[0]]}</span> : null}
               </button>
             ))}
           </div>
           <div className="ml-auto flex items-center gap-2">
-            <input value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Filter…" className="glow-input w-36 rounded-lg px-3 py-1.5 text-sm sm:w-48" />
-            <select value={sort} onChange={(e) => setSort(e.target.value as "score" | "recent")} className="glow-input rounded-lg px-2 py-1.5 text-sm">
+            <label htmlFor="lead-filter" className="visually-hidden">Filter leads</label>
+            <input id="lead-filter" value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Filter" className="field w-36 sm:w-48" />
+            <label htmlFor="lead-sort" className="visually-hidden">Sort leads</label>
+            <select id="lead-sort" value={sort} onChange={(e) => setSort(e.target.value as "score" | "recent")} className="field w-auto">
               <option value="score">Best match</option>
               <option value="recent">Newest</option>
             </select>
           </div>
         </div>
-        <div className="mt-2 flex flex-wrap gap-1.5">
+        <div className="mt-2 flex flex-wrap gap-1.5" role="group" aria-label="Platforms">
           {hunt.platforms.map((p) => (
-            <button
-              key={p}
-              onClick={() => setPlats(plats.includes(p) ? plats.filter((x) => x !== p) : [...plats, p])}
-              className={clsx("rounded-full px-2.5 py-0.5 text-xs", plats.includes(p) ? "chip-on" : "chip")}
-            >
-              {PLATFORM_LABEL[p]} {stats?.byPlatform[p] ? <span className="font-mono text-mute">{stats.byPlatform[p]}</span> : null}
+            <button key={p} aria-pressed={plats.includes(p)} onClick={() => setPlats(plats.includes(p) ? plats.filter((x) => x !== p) : [...plats, p])} className="chip">
+              {PLATFORM_LABEL[p]}
+              {stats?.byPlatform[p] ? <span className="measured text-xs text-muted">{stats.byPlatform[p]}</span> : null}
             </button>
           ))}
         </div>
       </div>
 
-      {/* leads */}
-      <div className="mt-3 grid gap-3">
+      <div className={clsx("mt-3 grid gap-3")}>
         {leads === undefined ? (
-          [0, 1, 2].map((i) => <div key={i} className="shimmer h-28 rounded-2xl" />)
+          [0, 1, 2].map((i) => <div key={i} className="skeleton h-32" aria-hidden="true" />)
         ) : leads.length === 0 ? (
-          <div className="panel p-10 text-center text-silver/80">
-            {busy ? "BAGI is reading the platforms. Leads appear here live." : tab === "active" && !search && !plats.length
-              ? "No matching posts in this window yet. Try a longer window, a lower minimum score, or more platforms."
-              : "Nothing matches these filters."}
+          <div className="panel p-10 text-center text-ink-2">
+            {busy
+              ? "BAGI is reading the platforms. Leads appear here as they are scored."
+              : tab === "active" && !search && !plats.length
+                ? "No matching posts in this window yet. Try a longer window, a lower minimum score or more platforms."
+                : "Nothing matches these filters."}
           </div>
         ) : (
-          leads.map((l) => <LeadCard key={l._id} lead={l} ownerKey={ownerKey} />)
+          leads.map((l) => <LeadCard key={l._id} lead={l} />)
         )}
       </div>
     </div>

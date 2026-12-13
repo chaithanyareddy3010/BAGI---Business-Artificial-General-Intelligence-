@@ -3,6 +3,16 @@ import type { Doc } from "../../convex/_generated/dataModel";
 export type Platform = Doc<"hunts">["platforms"][number];
 export type LeadStatus = Doc<"leads">["status"];
 
+/** Where people ask for full access. Keep in step with ACCESS_CONTACT in convex/users.ts. */
+export const ACCESS_EMAIL = "kushalmr2006@gmail.com";
+export const REPO_URL = "https://github.com/chaithanyareddy3010/BAGI---Business-Artificial-General-Intelligence-";
+
+export function accessMailto(account?: string) {
+  const subject = "BAGI full access";
+  const body = `Hi, I would like full access to BAGI.\n\nAccount: ${account ?? ""}\nWhat I do: \n`;
+  return `mailto:${ACCESS_EMAIL}?subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(body)}`;
+}
+
 export const PLATFORMS: { id: Platform; label: string; note: string; needsKey?: string; glyph: string }[] = [
   { id: "reddit", label: "Reddit", note: "Subreddit posts asking for help", needsKey: "Reddit API or Composio", glyph: "R" },
   { id: "x", label: "X / Twitter", note: "Recent posts (7 days)", needsKey: "X API or Composio", glyph: "X" },
